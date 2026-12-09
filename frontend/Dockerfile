@@ -10,7 +10,7 @@ COPY . .
 
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS production
+FROM nginxinc/nginx-unprivileged:stable-alpine AS production
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
