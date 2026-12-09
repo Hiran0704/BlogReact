@@ -45,10 +45,10 @@ pipeline {
             steps {
                 sh '''
                     echo "Building frontend image..."
-                    docker build -t ${FRONTEND_IMAGE}:${BUILD_NUMBER} ./frontend
+                    docker build --pull --no-cache -t ${FRONTEND_IMAGE}:${BUILD_NUMBER} ./frontend
 
                     echo "Building backend image..."
-                    docker build -t ${BACKEND_IMAGE}:${BUILD_NUMBER} ./backend
+                    docker build --pull --no-cache -t ${BACKEND_IMAGE}:${BUILD_NUMBER} ./backend
 
                     echo "Verifying Docker images..."
                     docker images | grep blogreact
