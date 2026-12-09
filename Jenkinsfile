@@ -57,14 +57,37 @@ pipeline {
                 '''
             }
         }
+
+        stage('Trivy Security Scan') {
+            steps {
+                sh '''
+                    echo "Scanning backend image..."
+                    /usr/local/bin/trivy --config "" image \
+                        --severity HIGH,CRITICAL \
+                        --exit-code 1 \
+                        ${BACKEND_IMAGE}:${BUILD_NUMBER}
+
+                    echo "Scanning frontend image..."
+                    /usr/local/bin/trivy --config "" image \
+                        --severity HIGH,CRITICAL \
+                        --exit-code 1 \
+                        ${FRONTEND_IMAGE}:${BUILD_NUMBER}
+
+                    echo "Both Docker images passed Trivy scanning."
+                '''
+            }
+        }
     }
 
     post {
         success {
-            echo 'Jenkins CI and Docker image builds completed successfully.'
+            echo 'Jenkins CI, Docker builds and Trivy scans completed successfully.'
         }
         failure {
             echo 'Pipeline failed. Check the console output.'
         }
     }
 }
+
+                    
+                
