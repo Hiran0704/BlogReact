@@ -1,129 +1,54 @@
-# Marginal — Blog App on EKS (CI/CD Reference Project)
+# Marginal — Blog App
 
-A production-style 3-tier blog application — **React frontend, Node.js/Express backend,
-MySQL database** — deployed to **Amazon EKS** through a Jenkins pipeline that runs
-**SonarQube** (code quality), **Nexus** (artifact storage), **Trivy** (container scanning),
-and ships with **Prometheus/Grafana** monitoring hooks.
+A full-stack blog application with a React/Vite frontend, Node.js/Express API, and MySQL database. The repository contains the application source, MySQL schema, and Dockerfiles.
 
-## Architecture
+## Repository contents
 
-```
-                         ┌────────────────────────┐
- Browser ── HTTPS ──▶    │   ALB Ingress (EKS)     │
-                         └───────────┬─────────────┘
-                     ┌───────────────┴───────────────┐
-                     ▼                                ▼
-          ┌─────────────────────┐          ┌─────────────────────┐
-          │ frontend-service     │  /api → │ backend-service      │
-          │ (nginx + React SPA)  │────────▶│ (Node/Express API)   │
-          │ 3+ pods, HPA         │          │ 3+ pods, HPA          │
-          └─────────────────────┘          └──────────┬───────────┘
-                                                        ▼
-                                            ┌─────────────────────┐
-                                            │ mysql StatefulSet    │
-                                            │ + EBS gp3 volume     │
-                                            └─────────────────────┘
+- `frontend/`: React single-page application built with Vite.
+- `backend/`: Express API with JWT authentication, MySQL access, liveness/readiness endpoints, and Prometheus metrics.
+- `database/init.sql`: MySQL tables and sample posts.
 
-CI/CD:  Git push → Jenkins → npm test → SonarQube gate → Nexus (artifact) →
-        docker build → Trivy scan (fails on CRITICAL/HIGH) → push to ECR →
-        kubectl apply -k (EKS) → rollout status → smoke test
+**Deployment status:** Kubernetes/EKS manifests and a Jenkinsfile are not present in this repository. The source includes Docker health checks and HTTP health/readiness endpoints, but those do not demonstrate a live EKS deployment or worker-node health. Do not treat the architecture below or project source as evidence of a deployed cluster.
 
-Monitoring: Prometheus Operator scrapes backend /metrics via ServiceMonitor,
-            PrometheusRule alerts on 5xx rate / crash loops / DB down,
-            Grafana dashboards on top (bring your own kube-prometheus-stack).
+## Run the backend locally
+
+1. Start MySQL and load `database/init.sql`.
+2. Copy `backend/.env.example` to `backend/.env`; set a private database password and a random JWT secret of at least 32 characters.
+3. Install and start the API:
+
+```sh
+cd backend
+npm ci
+npm start
 ```
 
-## Repository layout
+The API listens on port 5000 by default. `GET /healthz` checks that the process responds; `GET /readyz` checks database connectivity. `CORS_ORIGIN` accepts a comma-separated list of exact origins.
 
-```
-blog-app-eks/
-├── frontend/            React (Vite) SPA, nginx-unprivileged Docker image
-├── backend/              Express REST API, MySQL client, JWT auth, Prometheus metrics
-├── database/init.sql     Schema + seed data (users, posts, comments)
-├── k8s/
-│   ├── base/              Namespace, gp3 StorageClass
-│   ├── mysql/              StatefulSet, PVC, Secret, init ConfigMap
-│   ├── backend/            Deployment, Service, HPA, ConfigMap/Secret
-│   ├── frontend/           Deployment, Service, HPA
-│   ├── ingress/            ALB Ingress
-│   ├── monitoring/         ServiceMonitor + PrometheusRule
-│   └── kustomization.yaml  Ties everything together (`kubectl apply -k k8s/`)
-├── Jenkinsfile            Full CI/CD pipeline
-└── docker-compose.yml     Local dev: mysql + backend + frontend
+For local development, start the frontend in a second terminal:
+
+```sh
+cd frontend
+npm ci
+npm run dev
 ```
 
-## Run it locally first
+Vite serves the frontend at its displayed local URL. Set `VITE_API_URL` to the API base URL (for example, `http://localhost:5000/api`) when the frontend and API use separate origins.
 
-```bash
-docker compose up --build
-# frontend  → http://localhost:3000
-# backend   → http://localhost:5000/healthz
-# mysql     → localhost:3306 (bloguser / changeme)
+## Build container images
+
+Build from each service's own directory:
+
+```sh
+docker build -t blogapp-backend:local ./backend
+docker build -t blogapp-frontend:local ./frontend
 ```
 
-The seed data ships four demo posts; register a new account to write your own entries.
+The backend image runs as a non-root user and has a Docker health check for `/healthz`. Kubernetes deployments should configure their own `livenessProbe` and `readinessProbe` against `/healthz` and `/readyz`.
 
-## Prerequisites for the real EKS deployment
+## Configuration and secrets
 
-1. **EKS cluster** (`eksctl create cluster ...`) with:
-   - AWS EBS CSI driver add-on (for the `gp3` StorageClass / MySQL PVC)
-   - AWS Load Balancer Controller add-on (for the ALB Ingress)
-   - An ACM certificate for your domain, referenced in `k8s/ingress/ingress.yaml`
-2. **ECR** repositories: `blogapp-backend`, `blogapp-frontend`
-3. **Nexus** repository (npm-hosted) reachable from the Jenkins agent
-4. **SonarQube** server + a Jenkins `sonarqube-server` configuration
-5. **Trivy** installed on the Jenkins agent (or run as a container step)
-6. **kube-prometheus-stack** installed via Helm in a `monitoring` namespace
-   (provides the Prometheus Operator CRDs the `ServiceMonitor`/`PrometheusRule` need)
-7. Jenkins credentials: `aws-creds`, `sonarqube-token`, `nexus-creds`, `ecr-registry` (string)
+The backend requires `DB_USER`, `DB_PASSWORD`, `DB_NAME`, and a `JWT_SECRET` of at least 32 characters. Production also requires an explicit `CORS_ORIGIN`. Provide secret values through a deployment secret manager; do not commit real `.env` files or credentials. `backend/.env.example` contains names and illustrative local values only.
 
-## Deploying manually (what the pipeline automates)
+## Before an EKS submission
 
-```bash
-aws eks update-kubeconfig --name blogapp-eks-cluster --region ap-south-1
-
-# Load the real schema into the init ConfigMap
-kubectl create configmap mysql-init-script \
-  --from-file=init.sql=database/init.sql -n blogapp \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-# Build & push images
-docker build -t <ECR_REGISTRY>/blogapp-backend:v1 ./backend
-docker build -t <ECR_REGISTRY>/blogapp-frontend:v1 ./frontend
-trivy image --severity CRITICAL,HIGH <ECR_REGISTRY>/blogapp-backend:v1
-docker push <ECR_REGISTRY>/blogapp-backend:v1
-docker push <ECR_REGISTRY>/blogapp-frontend:v1
-
-# Point the manifests at the images you just pushed, then apply
-sed -i "s#<ECR_REGISTRY>/blogapp-backend:IMAGE_TAG#<ECR_REGISTRY>/blogapp-backend:v1#" k8s/backend/deployment.yaml
-sed -i "s#<ECR_REGISTRY>/blogapp-frontend:IMAGE_TAG#<ECR_REGISTRY>/blogapp-frontend:v1#" k8s/frontend/deployment.yaml
-kubectl apply -k k8s/
-kubectl rollout status deployment/backend -n blogapp
-kubectl rollout status deployment/frontend -n blogapp
-kubectl get ingress blogapp-ingress -n blogapp
-```
-
-## Secrets — replace before real use
-
-`k8s/mysql/secret.yaml` and `k8s/backend/config.yaml` contain placeholder passwords
-(`REPLACE_WITH_...`). For production, don't commit real secrets — pull them from
-AWS Secrets Manager via the External Secrets Operator, or inject them at deploy time
-from a Jenkins credential store.
-
-## What each tool is doing in the pipeline
-
-| Stage | Tool | Purpose |
-|---|---|---|
-| Static analysis | **SonarQube** | Code smells, bugs, coverage, quality gate blocks bad merges |
-| Artifact storage | **Nexus** | Versioned backend package storage, single source of truth for releases |
-| Image scanning | **Trivy** | Fails the build on CRITICAL/HIGH CVEs in either image, plus a filesystem/dependency scan |
-| Registry | **ECR** | Stores the scanned, tagged images the cluster pulls from |
-| Deploy | **kubectl + kustomize** | Applies the full manifest set to EKS, waits for rollout health |
-| Monitoring | **Prometheus + Grafana** | Scrapes `/metrics`, alerts on error rate / crash loops / DB availability |
-
-## Frontend design notes
-
-The UI ("Marginal") is a custom-built design system, not a component-library
-default: a paper-grain background, Fraunces/Inter/IBM Plex Mono type pairing,
-moss-and-rust accent ink, and a signature **reading-spine** scroll-progress
-ruler on article pages. All tokens live in `frontend/src/index.css`.
+Add and verify the actual Kubernetes manifests, image registry/tag configuration, secret injection, and CI/CD pipeline if those are required by the project rubric. Capture cluster evidence separately, such as node status, workload rollout status, and successful health/readiness checks. This repository alone does not verify those live resources.
