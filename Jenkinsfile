@@ -5,11 +5,12 @@ pipeline {
     options {
         timestamps()
         disableConcurrentBuilds()
+        timeout(time: 15, unit: 'MINUTES')
     }
 
     environment {
         FRONTEND_IMAGE = 'blogreact-frontend'
-        BACKEND_IMAGE = 'blogreact-backend'
+        BACKEND_IMAGE  = 'blogreact-backend'
     }
 
     stages {
@@ -23,8 +24,11 @@ pipeline {
         stage('Verify Source') {
             steps {
                 sh '''
+                    set -e
                     test -f frontend/package.json
+                    test -f frontend/Dockerfile
                     test -f backend/package.json
+                    test -f backend/Dockerfile
                     test -f database/init.sql
                     echo "Source verification successful."
                 '''
@@ -34,6 +38,7 @@ pipeline {
         stage('Check Docker Environment') {
             steps {
                 sh '''
+                    set -e
                     docker --version
                     docker info
                     echo "Docker is available to Jenkins."
@@ -44,14 +49,19 @@ pipeline {
         stage('Build Docker Images') {
             steps {
                 sh '''
+                    set -e
+
                     echo "Building frontend image..."
-                    docker build --pull --no-cache -t ${FRONTEND_IMAGE}:${BUILD_NUMBER} ./frontend
+                    docker build --pull --no-cache \
+                        -t ${FRONTEND_IMAGE}:${BUILD_NUMBER} ./frontend
 
                     echo "Building backend image..."
-                    docker build --pull --no-cache -t ${BACKEND_IMAGE}:${BUILD_NUMBER} ./backend
+                    docker build --pull --no-cache \
+                        -t ${BACKEND_IMAGE}:${BUILD_NUMBER} ./backend
 
-                    echo "Verifying Docker images..."
-                    docker images | grep blogreact
+                    echo "Verifying images..."
+                    docker image inspect ${FRONTEND_IMAGE}:${BUILD_NUMBER}
+                    docker image inspect ${BACKEND_IMAGE}:${BUILD_NUMBER}
 
                     echo "Both Docker images built successfully."
                 '''
@@ -61,6 +71,8 @@ pipeline {
         stage('Trivy Security Scan') {
             steps {
                 sh '''
+                    set -e
+
                     echo "Scanning backend image..."
                     /usr/local/bin/trivy --config "" image \
                         --severity HIGH,CRITICAL \
@@ -81,10 +93,15 @@ pipeline {
 
     post {
         success {
-            echo 'Jenkins CI, Docker builds and Trivy scans completed successfully.'
+            echo 'SUCCESS: Checkout, source verification, Docker builds and Trivy scans completed.'
         }
+
         failure {
-            echo 'Pipeline failed. Check the console output.'
+            echo 'FAILURE: Pipeline stopped. Check the stage and console output.'
+        }
+
+        always {
+            echo 'BlogReact CI pipeline execution finished.'
         }
     }
 }
