@@ -10,7 +10,7 @@ COPY . .
 
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:stable-alpine AS production
+FROM nginxinc/nginx-unprivileged:mainline-alpine AS production
 USER root
 RUN apk update && apk upgrade --no-cache && rm -rf /var/cache/apk/*
 USER 101
