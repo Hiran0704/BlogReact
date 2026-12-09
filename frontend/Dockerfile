@@ -11,6 +11,9 @@ COPY . .
 RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:stable-alpine AS production
+USER root
+RUN apk update && apk upgrade --no-cache && rm -rf /var/cache/apk/*
+USER 101
 
 COPY --from=build /app/dist /usr/share/nginx/html
 
