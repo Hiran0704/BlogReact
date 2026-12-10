@@ -5,15 +5,25 @@ pipeline {
     options {
         timestamps()
         disableConcurrentBuilds()
-        timeout(time: 30, unit: 'MINUTES')
+        timeout(time: 25, unit: 'MINUTES')
     }
 
     environment {
         FRONTEND_IMAGE = 'blogreact-frontend'
         BACKEND_IMAGE  = 'blogreact-backend'
+
+        AWS_REGION = 'ap-south-1'
+        AWS_ACCOUNT_ID = '058264317649'
+        ECR_REGISTRY = '058264317649.dkr.ecr.ap-south-1.amazonaws.com'
     }
 
     stages {
+
+        stage('Checkout SCM') {
+            steps {
+                checkout scm
+            }
+        }
 
         stage('Checkout') {
             steps {
@@ -42,7 +52,8 @@ pipeline {
                     set -e
                     docker --version
                     docker info
-                    echo "Docker is available to Jenkins."
+                    aws --version
+                    echo "Docker and AWS CLI are available."
                 '''
             }
         }
@@ -93,35 +104,63 @@ pipeline {
 
         stage('SonarQube Analysis') {
             steps {
-                script {
-                    def scannerHome = tool 'SonarScanner'
-
-                    withSonarQubeEnv('SonarQube') {
-                        sh """
-                            ${scannerHome}/bin/sonar-scanner \
-                                -Dsonar.projectKey=BlogReact \
-                                -Dsonar.projectName=BlogReact \
-                                -Dsonar.sources=frontend,backend \
-                                -Dsonar.exclusions=**/node_modules/**,**/dist/**,**/coverage/** \
-                                -Dsonar.projectVersion=${BUILD_NUMBER}
-                        """
-                    }
+                withSonarQubeEnv('SonarQube') {
+                    sh '''
+                        set -e
+                        sonar-scanner \
+                            -Dsonar.projectKey=BlogReact \
+                            -Dsonar.projectName=BlogReact \
+                            -Dsonar.sources=backend,frontend \
+                            -Dsonar.sourceEncoding=UTF-8
+                    '''
                 }
             }
         }
 
         stage('SonarQube Quality Gate') {
             steps {
-                timeout(time: 10, unit: 'MINUTES') {
+                timeout(time: 5, unit: 'MINUTES') {
                     waitForQualityGate abortPipeline: true
                 }
+            }
+        }
+
+        stage('Push Images to Amazon ECR') {
+            steps {
+                sh '''
+                    set -e
+
+                    echo "Authenticating with Amazon ECR..."
+
+                    aws ecr get-login-password \
+                        --region ${AWS_REGION} |
+                        docker login \
+                        --username AWS \
+                        --password-stdin ${ECR_REGISTRY}
+
+                    echo "Tagging frontend image..."
+                    docker tag ${FRONTEND_IMAGE}:${BUILD_NUMBER} \
+                        ${ECR_REGISTRY}/blog-frontend:${BUILD_NUMBER}
+
+                    echo "Tagging backend image..."
+                    docker tag ${BACKEND_IMAGE}:${BUILD_NUMBER} \
+                        ${ECR_REGISTRY}/blog-backend:${BUILD_NUMBER}
+
+                    echo "Pushing frontend image..."
+                    docker push ${ECR_REGISTRY}/blog-frontend:${BUILD_NUMBER}
+
+                    echo "Pushing backend image..."
+                    docker push ${ECR_REGISTRY}/blog-backend:${BUILD_NUMBER}
+
+                    echo "Both images pushed successfully to ECR."
+                '''
             }
         }
     }
 
     post {
         success {
-            echo 'SUCCESS: Checkout, source verification, Docker builds, Trivy scans, SonarQube analysis and Quality Gate completed.'
+            echo 'SUCCESS: Checkout, source verification, Docker builds, Trivy scans, SonarQube Quality Gate and ECR pushes completed.'
         }
 
         failure {
