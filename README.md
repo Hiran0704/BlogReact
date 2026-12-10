@@ -1,105 +1,114 @@
-# Marginal — Blog App
+# Marginal — Project 4 (BlogReact)
 
-A full-stack blog application with a React/Vite frontend, Node.js/Express API, and MySQL database. The repository contains the application source, MySQL schema, and Dockerfiles.
+A full-stack blog application deployed to Amazon EKS and delivered through a Jenkins CI/CD pipeline. The application has a React/Vite frontend, a Node.js/Express API, and a MySQL database. Project verification also covered image security scanning, code quality, persistent storage, monitoring, and centralized logging.
 
-## Repository contents
+## Project overview
 
-- `frontend/`: React single-page application built with Vite.
-- `backend/`: Express API with JWT authentication, MySQL access, liveness/readiness endpoints, and Prometheus metrics.
-- `database/init.sql`: MySQL tables and sample posts.
+The frontend serves the blog interface and calls the backend API. The API provides authentication and post endpoints, connects to MySQL, and exposes health and Prometheus metrics endpoints. Kubernetes services route frontend traffic through an AWS LoadBalancer, route API traffic internally, and keep MySQL internal to the cluster.
 
-**Deployment status:** Kubernetes/EKS manifests and a Jenkinsfile are not present in this repository. The source includes Docker health checks and HTTP health/readiness endpoints, but those do not demonstrate a live EKS deployment or worker-node health. Do not treat the architecture below or project source as evidence of a deployed cluster.
+### Architecture
 
-## Run the backend locally
+```text
+GitHub push
+    │ webhook
+    ▼
+Jenkins pipeline
+    ├── checkout and source checks
+    ├── build frontend and backend images
+    ├── Trivy image scans
+    ├── SonarQube analysis and Quality Gate
+    ├── push versioned images to Amazon ECR
+    └── update frontend/backend deployments on Amazon EKS
+             │
+             ├── Frontend Service (AWS LoadBalancer) → React / Nginx
+             ├── Backend Service (ClusterIP)         → Express API
+             └── MySQL Service (ClusterIP)           → MySQL + PVC
 
-1. Start MySQL and load `database/init.sql`.
-2. Copy `backend/.env.example` to `backend/.env`; set a private database password and a random JWT secret of at least 32 characters.
-3. Install and start the API:
-
-```sh
-cd backend
-npm ci
-npm start
+Prometheus / Grafana: metrics and dashboards
+Loki / Alloy: centralized log collection
 ```
 
-The API listens on port 5000 by default. `GET /healthz` checks that the process responds; `GET /readyz` checks database connectivity. `CORS_ORIGIN` accepts a comma-separated list of exact origins.
+The checked-in repository contains the application, Dockerfiles, database initialization SQL, and `Jenkinsfile`. It does not contain Kubernetes manifests or monitoring/logging configuration. The deployment and observability results below describe the verified project environment; they are not represented as reproducible infrastructure definitions in this repository.
 
-For local development, start the frontend in a second terminal:
+## Technology stack
 
-```sh
-cd frontend
-npm ci
-npm run dev
-```
+| Area | Technologies |
+|---|---|
+| Frontend | React 18, Vite, React Router, Nginx |
+| API | Node.js 22, Express, JWT, MySQL2, Prometheus client |
+| Database | MySQL; initialization schema in `database/init.sql` |
+| Containers and registry | Docker, Amazon ECR |
+| Runtime | Amazon EKS, Kubernetes, AWS LoadBalancer, EBS CSI/PVC |
+| CI/CD | Jenkins, GitHub webhook |
+| Code and image checks | SonarQube Quality Gate, Trivy |
+| Monitoring and logs | Prometheus, Grafana, Loki, Alloy |
 
-Vite serves the frontend at its displayed local URL. Set `VITE_API_URL` to the API base URL (for example, `http://localhost:5000/api`) when the frontend and API use separate origins.
+## Repository layout
 
-## Build container images
+- `frontend/` — React application, Vite build, and Nginx container configuration.
+- `backend/` — Express API, database connectivity, health endpoints, and metrics.
+- `database/init.sql` — MySQL schema and initial data.
+- `Jenkinsfile` — CI/CD pipeline definition.
 
-Build from each service's own directory:
+## Jenkins CI/CD pipeline
 
-```sh
-docker build -t blogapp-backend:local ./backend
-docker build -t blogapp-frontend:local ./frontend
-```
+The checked-in [Jenkinsfile](Jenkinsfile) defines these stages:
 
-The backend image runs as a non-root user and has a Docker health check for `/healthz`. Kubernetes deployments should configure their own `livenessProbe` and `readinessProbe` against `/healthz` and `/readyz`.
+1. **Checkout SCM / Checkout** — retrieve the GitHub source on `main`.
+2. **Verify Source** — check for frontend/backend package files and Dockerfiles plus the database SQL.
+3. **Check Docker Environment** — check Docker, AWS CLI, and kubectl availability.
+4. **Build Docker Images** — build and inspect frontend and backend images using the Jenkins build number as the tag.
+5. **Trivy Security Scan** — scan both images for HIGH and CRITICAL vulnerabilities; the stage is configured to fail on findings at those severities.
+6. **SonarQube Analysis** — scan the backend and frontend source.
+7. **SonarQube Quality Gate** — wait for the gate and abort the pipeline if it does not pass.
+8. **Push Images to Amazon ECR** — authenticate and push versioned frontend and backend images.
+9. **Deploy to Amazon EKS** — configure cluster access, update the application deployments, wait for rollouts, check backend endpoints and the frontend LoadBalancer, and make an HTTP health request.
 
-## Configuration and secrets
+The project session recorded **Jenkins Build #12 as successful** and a **GitHub push webhook delivery as verified**. These are project verification results, not a claim that this repository includes Jenkins or GitHub service configuration.
 
-The backend requires `DB_USER`, `DB_PASSWORD`, `DB_NAME`, and a `JWT_SECRET` of at least 32 characters. Production also requires an explicit `CORS_ORIGIN`. Provide secret values through a deployment secret manager; do not commit real `.env` files or credentials. `backend/.env.example` contains names and illustrative local values only.
+## Verified Project 4 results
 
-## Before an EKS submission
+The following results were recorded during the final project verification on 10 December 2026. Live cloud resources and endpoints can change or be retired after that session.
 
-Add and verify the actual Kubernetes manifests, image registry/tag configuration, secret injection, and CI/CD pipeline if those are required by the project rubric. Capture cluster evidence separately, such as node status, workload rollout status, and successful health/readiness checks. This repository alone does not verify those live resources.
-```bash
-aws eks update-kubeconfig --name blogapp-eks-cluster --region ap-south-1
+| Check | Recorded result |
+|---|---|
+| EKS worker nodes | Two worker nodes; core networking, CoreDNS, EBS CSI, kube-proxy, and metrics-server pods were reported healthy |
+| Application replicas | Frontend 2/2, backend 2/2, MySQL 1/1 available |
+| Public frontend check | LoadBalancer returned `HTTP/1.1 200 OK` |
+| Jenkins | Build #12 passed |
+| GitHub webhook | Push-triggered Jenkins build / delivery verified |
+| SonarQube | Quality Gate passed |
+| Trivy | Image scanning configured in the pipeline for HIGH and CRITICAL findings |
+| MySQL persistence | PVC-backed database persistence was tested across a MySQL pod restart and recorded as successful |
+| Monitoring | Prometheus and Grafana were verified |
+| Centralized logging | Loki and Alloy were verified |
 
-# Load the real schema into the init ConfigMap
-kubectl create configmap mysql-init-script \
-  --from-file=init.sql=database/init.sql -n blogapp \
-  --dry-run=client -o yaml | kubectl apply -f -
+The pipeline performs a frontend HTTP health request and validates backend service endpoints. The final verification recorded HTTP 200 from the frontend. The replica counts above are a snapshot from that verification, not a guarantee of current availability.
 
-# Build & push images
-docker build -t <ECR_REGISTRY>/blogapp-backend:v1 ./backend
-docker build -t <ECR_REGISTRY>/blogapp-frontend:v1 ./frontend
-trivy image --severity CRITICAL,HIGH <ECR_REGISTRY>/blogapp-backend:v1
-docker push <ECR_REGISTRY>/blogapp-backend:v1
-docker push <ECR_REGISTRY>/blogapp-frontend:v1
+## Security status — Task 14 partially complete
 
-# Point the manifests at the images you just pushed, then apply
-sed -i "s#<ECR_REGISTRY>/blogapp-backend:IMAGE_TAG#<ECR_REGISTRY>/blogapp-backend:v1#" k8s/backend/deployment.yaml
-sed -i "s#<ECR_REGISTRY>/blogapp-frontend:IMAGE_TAG#<ECR_REGISTRY>/blogapp-frontend:v1#" k8s/frontend/deployment.yaml
-kubectl apply -k k8s/
-kubectl rollout status deployment/backend -n blogapp
-kubectl rollout status deployment/frontend -n blogapp
-kubectl get ingress blogapp-ingress -n blogapp
-```
+Task 14 is **partially complete**. The project includes non-root container configuration, Trivy scanning, and Kubernetes Secret/ConfigMap usage. Network isolation and Jenkins access still need hardening:
 
-## Secrets — replace before real use
+- NetworkPolicy enforcement was **disabled/not configured**, and the cluster had no NetworkPolicy resources during verification.
+- Jenkins Kubernetes RBAC permissions were broader than least privilege.
 
-`k8s/mysql/secret.yaml` and `k8s/backend/config.yaml` contain placeholder passwords
-(`REPLACE_WITH_...`). For production, don't commit real secrets — pull them from
-AWS Secrets Manager via the External Secrets Operator, or inject them at deploy time
-from a Jenkins credential store.
+Do not interpret this project as production security compliant. Enable and validate a suitable network policy enforcement implementation, define and test narrowly scoped policies, and reduce Jenkins Kubernetes permissions before treating these controls as complete.
 
-## What each tool is doing in the pipeline
+## Evidence and reproducibility
 
-| Stage | Tool | Purpose |
-|---|---|---|
-| Static analysis | **SonarQube** | Code smells, bugs, coverage, quality gate blocks bad merges |
-| Artifact storage | **Nexus** | Versioned backend package storage, single source of truth for releases |
-| Image scanning | **Trivy** | Fails the build on CRITICAL/HIGH CVEs in either image, plus a filesystem/dependency scan |
-| Registry | **ECR** | Stores the scanned, tagged images the cluster pulls from |
-| Deploy | **kubectl + kustomize** | Applies the full manifest set to EKS, waits for rollout health |
-| Monitoring | **Prometheus + Grafana** | Scrapes `/metrics`, alerts on error rate / crash loops / DB availability |
+Screenshots and terminal evidence were supplied in the project conversation during verification. They are not committed in this repository, and exact screenshot filenames are not listed here because they could not be verified from the repository contents. The verification table above is a summary of that evidence and the final checks.
 
-## Frontend design notes
+Useful source and configuration entry points:
 
-The UI ("Marginal") is a custom-built design system, not a component-library
-default: a paper-grain background, Fraunces/Inter/IBM Plex Mono type pairing,
-moss-and-rust accent ink, and a signature **reading-spine** scroll-progress
-ruler on article pages. All tokens live in `frontend/src/index.css`.
+- [Jenkins pipeline](Jenkinsfile)
+- [Backend source](backend/)
+- [Frontend source](frontend/)
+- [Database initialization SQL](database/init.sql)
 
-## CI/CD Webhook Test
-This update verifies automatic Jenkins builds on GitHub pushes.
+For local development, use the sample environment files as a guide and provide private values locally. Never commit real credentials. Start the API with `cd backend && npm ci && npm start`; start the frontend in a second terminal with `cd frontend && npm ci && npm run dev`. See each package file and `backend/.env.example` / `frontend/.env.example` for the checked-in scripts and variable names.
+
+For an EKS deployment, use the Jenkins pipeline and the actual environment-specific Jenkins, AWS, EKS, ECR, SonarQube, and Kubernetes configuration. This repository does not include cluster manifests, service credentials, or observability setup, so deployment commands, secret values, and dashboard URLs are intentionally not fabricated here.
+
+## Conclusion
+
+Project 4 achieved a successful application deployment and verification on EKS, with the CI/CD, code-quality, image-scan, storage-persistence, monitoring, and logging checks recorded above. Task 14 remains partially complete until NetworkPolicy enforcement is enabled and Jenkins RBAC is narrowed to least privilege.
