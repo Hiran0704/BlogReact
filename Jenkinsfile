@@ -174,6 +174,11 @@ pipeline {
                     echo "Verifying Kubernetes access..."
                     kubectl get nodes
 
+                    echo "Configuring backend CORS..."
+                    kubectl set env deployment/backend \
+                        CORS_ORIGIN=http://ace3a044130d247e1907f9eb70e7c9fc-2115402894.ap-south-1.elb.amazonaws.com \
+                         -n ${K8S_NAMESPACE}
+
                     echo "Deploying backend image..."
                     kubectl set image deployment/backend \
                         backend=${ECR_REGISTRY}/blog-backend:${BUILD_NUMBER} \
