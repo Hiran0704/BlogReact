@@ -5,7 +5,7 @@ pipeline {
     options {
         timestamps()
         disableConcurrentBuilds()
-        timeout(time: 15, unit: 'MINUTES')
+        timeout(time: 30, unit: 'MINUTES')
     }
 
     environment {
@@ -14,6 +14,7 @@ pipeline {
     }
 
     stages {
+
         stage('Checkout') {
             steps {
                 git branch: 'main',
@@ -89,19 +90,46 @@ pipeline {
                 '''
             }
         }
+
+        stage('SonarQube Analysis') {
+            steps {
+                script {
+                    def scannerHome = tool 'SonarScanner'
+
+                    withSonarQubeEnv('SonarQube') {
+                        sh """
+                            ${scannerHome}/bin/sonar-scanner \
+                                -Dsonar.projectKey=BlogReact \
+                                -Dsonar.projectName=BlogReact \
+                                -Dsonar.sources=frontend,backend \
+                                -Dsonar.exclusions=**/node_modules/**,**/dist/**,**/coverage/** \
+                                -Dsonar.projectVersion=${BUILD_NUMBER}
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('SonarQube Quality Gate') {
+            steps {
+                timeout(time: 10, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
     }
 
     post {
         success {
-            echo 'SUCCESS: Checkout, source verification, Docker builds and Trivy scans completed.'
+            echo 'SUCCESS: Checkout, source verification, Docker builds, Trivy scans, SonarQube analysis and Quality Gate completed.'
         }
 
         failure {
-            echo 'FAILURE: Pipeline stopped. Check the stage and console output.'
+            echo 'FAILURE: Pipeline stopped. Check the failed stage and console output.'
         }
 
         always {
-            echo 'BlogReact CI pipeline execution finished.'
+            echo 'BlogReact CI/CD pipeline execution finished.'
         }
     }
 }
