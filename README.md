@@ -94,20 +94,6 @@ Task 14 is **partially complete**. The project includes non-root container confi
 
 Do not interpret this project as production security compliant. Enable and validate a suitable network policy enforcement implementation, define and test narrowly scoped policies, and reduce Jenkins Kubernetes permissions before treating these controls as complete.
 
-## Evidence and reproducibility
-
-Screenshots and terminal evidence were supplied in the project conversation during verification. They are not committed in this repository, and exact screenshot filenames are not listed here because they could not be verified from the repository contents. The verification table above is a summary of that evidence and the final checks.
-
-Useful source and configuration entry points:
-
-- [Jenkins pipeline](Jenkinsfile)
-- [Backend source](backend/)
-- [Frontend source](frontend/)
-- [Database initialization SQL](database/init.sql)
-
-For local development, use the sample environment files as a guide and provide private values locally. Never commit real credentials. Start the API with `cd backend && npm ci && npm start`; start the frontend in a second terminal with `cd frontend && npm ci && npm run dev`. See each package file and `backend/.env.example` / `frontend/.env.example` for the checked-in scripts and variable names.
-
-For an EKS deployment, use the Jenkins pipeline and the actual environment-specific Jenkins, AWS, EKS, ECR, SonarQube, and Kubernetes configuration. This repository does not include cluster manifests, service credentials, or observability setup, so deployment commands, secret values, and dashboard URLs are intentionally not fabricated here.
 
 ## Conclusion
 
