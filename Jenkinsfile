@@ -15,6 +15,9 @@ pipeline {
         AWS_REGION = 'ap-south-1'
         AWS_ACCOUNT_ID = '058264317649'
         ECR_REGISTRY = '058264317649.dkr.ecr.ap-south-1.amazonaws.com'
+
+        EKS_CLUSTER = 'blog-eks'
+        K8S_NAMESPACE = 'default'
     }
 
     stages {
@@ -53,7 +56,8 @@ pipeline {
                     docker --version
                     docker info
                     aws --version
-                    echo "Docker and AWS CLI are available."
+                    kubectl version --client
+                    echo "Docker, AWS CLI and kubectl are available."
                 '''
             }
         }
@@ -156,11 +160,80 @@ pipeline {
                 '''
             }
         }
+
+        stage('Deploy to Amazon EKS') {
+            steps {
+                sh '''
+                    set -e
+
+                    echo "Configuring EKS access..."
+                    aws eks update-kubeconfig \
+                        --region ${AWS_REGION} \
+                        --name ${EKS_CLUSTER}
+
+                    echo "Verifying Kubernetes access..."
+                    kubectl get nodes
+
+                    echo "Deploying backend image..."
+                    kubectl set image deployment/backend \
+                        backend=${ECR_REGISTRY}/blog-backend:${BUILD_NUMBER} \
+                        -n ${K8S_NAMESPACE}
+
+                    echo "Deploying frontend image..."
+                    kubectl set image deployment/frontend \
+                        frontend=${ECR_REGISTRY}/blog-frontend:${BUILD_NUMBER} \
+                        -n ${K8S_NAMESPACE}
+
+                    echo "Waiting for backend rolling update..."
+                    kubectl rollout status deployment/backend \
+                        -n ${K8S_NAMESPACE} --timeout=180s
+
+                    echo "Waiting for frontend rolling update..."
+                    kubectl rollout status deployment/frontend \
+                        -n ${K8S_NAMESPACE} --timeout=180s
+
+                    echo "Checking application pods..."
+                    kubectl get pods -n ${K8S_NAMESPACE}
+
+                    echo "Verifying backend service endpoints..."
+                    BACKEND_ENDPOINTS=$(kubectl get endpoints backend \
+                        -n ${K8S_NAMESPACE} \
+                        -o jsonpath='{.subsets[*].addresses[*].ip}')
+
+                    if [ -z "$BACKEND_ENDPOINTS" ]; then
+                        echo "ERROR: Backend has no ready service endpoints."
+                        exit 1
+                    fi
+
+                    echo "Backend endpoints: $BACKEND_ENDPOINTS"
+
+                    echo "Checking frontend LoadBalancer..."
+                    FRONTEND_LB=$(kubectl get service frontend \
+                        -n ${K8S_NAMESPACE} \
+                        -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+
+                    if [ -z "$FRONTEND_LB" ]; then
+                        echo "ERROR: Frontend LoadBalancer hostname unavailable."
+                        exit 1
+                    fi
+
+                    echo "Frontend URL: http://${FRONTEND_LB}"
+
+                    curl -fsS --retry 10 --retry-delay 5 \
+                        --retry-connrefused \
+                        "http://${FRONTEND_LB}" \
+                        -o /dev/null
+
+                    echo "Frontend HTTP health check successful."
+                    echo "EKS deployment and validation completed."
+                '''
+            }
+        }
     }
 
     post {
         success {
-            echo 'SUCCESS: Checkout, source verification, Docker builds, Trivy scans, SonarQube Quality Gate and ECR pushes completed.'
+            echo 'SUCCESS: Build, Trivy, SonarQube Quality Gate, ECR push and EKS deployment completed.'
         }
 
         failure {
